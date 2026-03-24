@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Role = require('../models/Role');
 const User = require('../models/User');
+const { importUsersFromFile } = require('../services/userImportService');
 
 const EDITABLE_FIELDS = new Set([
   'username',
@@ -212,4 +213,17 @@ exports.enableUser = async function enableUser(req, res, next) {
 
 exports.disableUser = async function disableUser(req, res, next) {
   return updateStatus(req, res, next, false);
+};
+
+exports.importUsers = async function importUsers(req, res, next) {
+  try {
+    const result = await importUsersFromFile(req.body.filePath);
+
+    return res.status(200).json({
+      message: 'Users import completed',
+      data: result,
+    });
+  } catch (error) {
+    return next(error);
+  }
 };
