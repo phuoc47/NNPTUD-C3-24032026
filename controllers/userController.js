@@ -3,7 +3,7 @@ const Role = require('../models/Role');
 const User = require('../models/User');
 const { importUsersFromFile } = require('../services/userImportService');
 
-const EDITABLE_FIELDS = new Set([
+const allowedFields = [
   'username',
   'password',
   'email',
@@ -12,26 +12,38 @@ const EDITABLE_FIELDS = new Set([
   'status',
   'role',
   'loginCount',
-]);
+];
 
 function isValidObjectId(id) {
   return mongoose.Types.ObjectId.isValid(id);
 }
 
-function normalizeEmail(email) {
-  return String(email).trim().toLowerCase();
+function getUnknownFields(body) {
+  return Object.keys(body || {}).filter((key) => !allowedFields.includes(key));
 }
 
-function normalizeUsername(username) {
-  return String(username).trim();
+function normalizeUserData(data) {
+  const result = { ...data };
+
+  if (result.email !== undefined) {
+    result.email = String(result.email).trim().toLowerCase();
+  }
+
+  if (result.username !== undefined) {
+    result.username = String(result.username).trim();
+  }
+
+  if (result.deleted !== undefined) {
+    delete result.deleted;
+  }
+
+  return result;
 }
 
-function getUnknownFields(payload) {
-  return Object.keys(payload || {}).filter((key) => !EDITABLE_FIELDS.has(key));
-}
-
-async function validateRole(roleId) {
-  if (roleId === undefined || roleId === null) return;
+async function checkRole(roleId) {
+  if (roleId === undefined || roleId === null) {
+    return;
+  }
 
   if (!isValidObjectId(roleId)) {
     const error = new Error('Invalid role id');
@@ -49,15 +61,17 @@ async function validateRole(roleId) {
 
 async function updateStatus(req, res, next, status) {
   try {
-    const { email, username } = req.body;
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const username = String(req.body.username || '').trim();
+
     if (!email || !username) {
       return res.status(400).json({ message: 'email and username are required' });
     }
 
     const user = await User.findOneAndUpdate(
       {
-        email: normalizeEmail(email),
-        username: normalizeUsername(username),
+        email,
+        username,
         deleted: false,
       },
       { status },
@@ -84,18 +98,12 @@ exports.createUser = async function createUser(req, res, next) {
       });
     }
 
-    const payload = { ...req.body };
-    if (payload.email !== undefined) {
-      payload.email = normalizeEmail(payload.email);
-    }
-    if (payload.username !== undefined) {
-      payload.username = normalizeUsername(payload.username);
-    }
+    const payload = normalizeUserData(req.body);
 
-    await validateRole(payload.role);
+    await checkRole(payload.role);
 
-    const created = await User.create(payload);
-    const user = await User.findById(created._id).populate('role');
+    const newUser = await User.create(payload);
+    const user = await User.findById(newUser._id).populate('role');
 
     return res.status(201).json({ data: user });
   } catch (error) {
@@ -152,18 +160,9 @@ exports.updateUser = async function updateUser(req, res, next) {
       });
     }
 
-    const updates = { ...req.body };
-    if (updates.email !== undefined) {
-      updates.email = normalizeEmail(updates.email);
-    }
-    if (updates.username !== undefined) {
-      updates.username = normalizeUsername(updates.username);
-    }
-    if (updates.deleted !== undefined) {
-      delete updates.deleted;
-    }
+    const updates = normalizeUserData(req.body);
 
-    await validateRole(updates.role);
+    await checkRole(updates.role);
 
     const user = await User.findOneAndUpdate(
       { _id: id, deleted: false },

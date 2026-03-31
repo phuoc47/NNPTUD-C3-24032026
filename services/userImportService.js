@@ -7,8 +7,7 @@ const Role = require('../models/Role');
 const User = require('../models/User');
 const { assertMailtrapConfigured, sendNewUserPasswordEmail } = require('./mailtrapService');
 
-const REQUIRED_HEADERS = new Set(['username', 'email']);
-const PASSWORD_CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+const passwordChars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
 
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
@@ -18,49 +17,47 @@ function normalizeUsername(username) {
   return String(username || '').trim();
 }
 
-function normalizeHeader(value) {
-  return String(value || '').trim().toLowerCase();
-}
-
 function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-function createImportError(message, status = 400) {
+function makeError(message, status) {
   const error = new Error(message);
-  error.status = status;
+  error.status = status || 400;
   return error;
 }
 
-function generateRandomPassword(length = 16) {
+function generatePassword(length) {
   let password = '';
+  const passwordLength = length || 16;
 
-  for (let index = 0; index < length; index += 1) {
-    password += PASSWORD_CHARSET[crypto.randomInt(0, PASSWORD_CHARSET.length)];
+  for (let i = 0; i < passwordLength; i += 1) {
+    const randomIndex = crypto.randomInt(0, passwordChars.length);
+    password += passwordChars[randomIndex];
   }
 
   return password;
 }
 
-function resolveImportFilePath(filePath) {
+function getImportFilePath(filePath) {
   if (!filePath || typeof filePath !== 'string') {
-    throw createImportError('filePath is required');
+    throw makeError('filePath is required');
   }
 
-  const resolvedPath = path.resolve(filePath.trim());
-  if (!fs.existsSync(resolvedPath)) {
-    throw createImportError(`Import file not found: ${resolvedPath}`, 404);
+  const fullPath = path.resolve(filePath.trim());
+  if (!fs.existsSync(fullPath)) {
+    throw makeError(`Import file not found: ${fullPath}`, 404);
   }
 
-  return resolvedPath;
+  return fullPath;
 }
 
-function readUsersFromWorkbook(filePath) {
+function readExcelRows(filePath) {
   const workbook = XLSX.readFile(filePath);
   const firstSheetName = workbook.SheetNames[0];
 
   if (!firstSheetName) {
-    throw createImportError('Workbook does not contain any sheet');
+    throw makeError('Workbook does not contain any sheet');
   }
 
   const worksheet = workbook.Sheets[firstSheetName];
@@ -72,67 +69,55 @@ function readUsersFromWorkbook(filePath) {
   });
 
   if (rows.length === 0) {
-    throw createImportError('Workbook is empty');
+    throw makeError('Workbook is empty');
   }
 
-  const headerRow = rows[0].map(normalizeHeader);
-  for (const requiredHeader of REQUIRED_HEADERS) {
-    if (!headerRow.includes(requiredHeader)) {
-      throw createImportError(`Workbook is missing required column: ${requiredHeader}`);
-    }
+  const headers = rows[0].map((item) => String(item || '').trim().toLowerCase());
+  const usernameIndex = headers.indexOf('username');
+  const emailIndex = headers.indexOf('email');
+
+  if (usernameIndex === -1) {
+    throw makeError('Workbook is missing required column: username');
   }
 
-  const usernameIndex = headerRow.indexOf('username');
-  const emailIndex = headerRow.indexOf('email');
+  if (emailIndex === -1) {
+    throw makeError('Workbook is missing required column: email');
+  }
 
-  return rows.slice(1).map((row, index) => ({
-    rowNumber: index + 2,
-    username: normalizeUsername(row[usernameIndex]),
-    email: normalizeEmail(row[emailIndex]),
-  }));
+  return rows.slice(1).map((row, index) => {
+    return {
+      rowNumber: index + 2,
+      username: normalizeUsername(row[usernameIndex]),
+      email: normalizeEmail(row[emailIndex]),
+    };
+  });
 }
 
-async function findOrCreateUserRole() {
-  const existingRole = await Role.findOne({
+async function getUserRole() {
+  let role = await Role.findOne({
     name: { $regex: /^user$/i },
   });
 
-  if (existingRole) {
-    return existingRole;
+  if (!role) {
+    role = await Role.create({
+      name: 'user',
+      description: 'Default user role for imported users',
+    });
   }
 
-  return Role.create({
-    name: 'user',
-    description: 'Default user role for imported users',
-  });
-}
-
-function buildDuplicateMessage(type, firstRowNumber) {
-  return `${type} is duplicated in the import file (first seen at row ${firstRowNumber})`;
-}
-
-function buildExistingConflictMessage({ usernameExists, emailExists }) {
-  if (usernameExists && emailExists) {
-    return 'username and email already exist';
-  }
-
-  if (usernameExists) {
-    return 'username already exists';
-  }
-
-  return 'email already exists';
+  return role;
 }
 
 async function importUsersFromFile(filePath) {
-  const resolvedPath = resolveImportFilePath(filePath);
-  const rawRows = readUsersFromWorkbook(resolvedPath);
-  const usernameRows = new Map();
-  const emailRows = new Map();
-  const validRows = [];
+  const fullPath = getImportFilePath(filePath);
+  const excelRows = readExcelRows(fullPath);
   const skipped = [];
   const created = [];
+  const validRows = [];
+  const usernameMap = new Map();
+  const emailMap = new Map();
 
-  for (const row of rawRows) {
+  for (const row of excelRows) {
     if (!row.username && !row.email) {
       continue;
     }
@@ -157,36 +142,87 @@ async function importUsersFromFile(filePath) {
       continue;
     }
 
-    if (usernameRows.has(row.username)) {
+    if (usernameMap.has(row.username)) {
       skipped.push({
         rowNumber: row.rowNumber,
         username: row.username,
         email: row.email,
-        reason: buildDuplicateMessage('username', usernameRows.get(row.username)),
+        reason: `username is duplicated in the import file (first seen at row ${usernameMap.get(row.username)})`,
       });
       continue;
     }
 
-    if (emailRows.has(row.email)) {
+    if (emailMap.has(row.email)) {
       skipped.push({
         rowNumber: row.rowNumber,
         username: row.username,
         email: row.email,
-        reason: buildDuplicateMessage('email', emailRows.get(row.email)),
+        reason: `email is duplicated in the import file (first seen at row ${emailMap.get(row.email)})`,
       });
       continue;
     }
 
-    usernameRows.set(row.username, row.rowNumber);
-    emailRows.set(row.email, row.rowNumber);
+    usernameMap.set(row.username, row.rowNumber);
+    emailMap.set(row.email, row.rowNumber);
     validRows.push(row);
   }
 
   if (validRows.length === 0) {
     return {
-      filePath: resolvedPath,
+      filePath: fullPath,
       summary: {
-        totalRows: rawRows.length,
+        totalRows: excelRows.length,
+        importedCount: 0,
+        skippedCount: skipped.length,
+        emailFailedCount: 0,
+      },
+      created,
+      skipped,
+    };
+  }
+
+  const role = await getUserRole();
+  const oldUsers = await User.find({
+    $or: [
+      { username: { $in: validRows.map((item) => item.username) } },
+      { email: { $in: validRows.map((item) => item.email) } },
+    ],
+  }).select('username email');
+
+  const oldUsernameSet = new Set(oldUsers.map((item) => normalizeUsername(item.username)));
+  const oldEmailSet = new Set(oldUsers.map((item) => normalizeEmail(item.email)));
+  const rowsCanImport = [];
+
+  for (const row of validRows) {
+    const usernameExists = oldUsernameSet.has(row.username);
+    const emailExists = oldEmailSet.has(row.email);
+
+    if (usernameExists || emailExists) {
+      let reason = 'email already exists';
+
+      if (usernameExists && emailExists) {
+        reason = 'username and email already exist';
+      } else if (usernameExists) {
+        reason = 'username already exists';
+      }
+
+      skipped.push({
+        rowNumber: row.rowNumber,
+        username: row.username,
+        email: row.email,
+        reason,
+      });
+      continue;
+    }
+
+    rowsCanImport.push(row);
+  }
+
+  if (rowsCanImport.length === 0) {
+    return {
+      filePath: fullPath,
+      summary: {
+        totalRows: excelRows.length,
         importedCount: 0,
         skippedCount: skipped.length,
         emailFailedCount: 0,
@@ -198,33 +234,8 @@ async function importUsersFromFile(filePath) {
 
   assertMailtrapConfigured();
 
-  const userRole = await findOrCreateUserRole();
-  const usernames = validRows.map((row) => row.username);
-  const emails = validRows.map((row) => row.email);
-  const existingUsers = await User.find({
-    $or: [{ username: { $in: usernames } }, { email: { $in: emails } }],
-  }).select('username email');
-
-  const existingUsernameSet = new Set(
-    existingUsers.map((user) => normalizeUsername(user.username))
-  );
-  const existingEmailSet = new Set(existingUsers.map((user) => normalizeEmail(user.email)));
-
-  for (const row of validRows) {
-    const usernameExists = existingUsernameSet.has(row.username);
-    const emailExists = existingEmailSet.has(row.email);
-
-    if (usernameExists || emailExists) {
-      skipped.push({
-        rowNumber: row.rowNumber,
-        username: row.username,
-        email: row.email,
-        reason: buildExistingConflictMessage({ usernameExists, emailExists }),
-      });
-      continue;
-    }
-
-    const password = generateRandomPassword();
+  for (const row of rowsCanImport) {
+    const password = generatePassword();
     let user;
 
     try {
@@ -232,7 +243,7 @@ async function importUsersFromFile(filePath) {
         username: row.username,
         email: row.email,
         password,
-        role: userRole._id,
+        role: role._id,
         status: true,
       });
     } catch (error) {
@@ -267,20 +278,17 @@ async function importUsersFromFile(filePath) {
       id: user._id,
       username: user.username,
       email: user.email,
-      role: userRole.name,
+      role: role.name,
       emailSent,
       emailError,
       generatedPassword: emailSent ? undefined : password,
     });
-
-    existingUsernameSet.add(row.username);
-    existingEmailSet.add(row.email);
   }
 
   return {
-    filePath: resolvedPath,
+    filePath: fullPath,
     summary: {
-      totalRows: rawRows.length,
+      totalRows: excelRows.length,
       importedCount: created.length,
       skippedCount: skipped.length,
       emailFailedCount: created.filter((item) => !item.emailSent).length,
@@ -290,6 +298,4 @@ async function importUsersFromFile(filePath) {
   };
 }
 
-module.exports = {
-  importUsersFromFile,
-};
+module.exports = { importUsersFromFile };

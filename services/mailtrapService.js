@@ -1,85 +1,73 @@
-const DEFAULT_MAILTRAP_API_URL = 'https://sandbox.api.mailtrap.io/api/send/4485608';
-const DEFAULT_FROM_EMAIL = 'hello@example.com';
-const DEFAULT_FROM_NAME = 'NNPTUD C3';
-const DEFAULT_MIN_INTERVAL_MS = 1200;
-const DEFAULT_MAX_RETRIES = 5;
+const defaultApiUrl = 'https://sandbox.api.mailtrap.io/api/send/4485608';
+const defaultFromEmail = 'hello@example.com';
+const defaultFromName = 'NNPTUD C3';
+const defaultMinIntervalMs = 1200;
+const defaultMaxRetries = 5;
 
-let lastSendStartedAt = 0;
+let lastSentTime = 0;
 
-function getMailtrapConfig() {
+function getConfig() {
   return {
-    apiUrl: String(process.env.MAILTRAP_API_URL || DEFAULT_MAILTRAP_API_URL).trim(),
+    apiUrl: String(process.env.MAILTRAP_API_URL || defaultApiUrl).trim(),
     apiToken: String(process.env.MAILTRAP_API_TOKEN || '').trim(),
-    fromEmail: String(process.env.MAILTRAP_FROM_EMAIL || DEFAULT_FROM_EMAIL).trim(),
-    fromName: String(process.env.MAILTRAP_FROM_NAME || DEFAULT_FROM_NAME).trim(),
-    minIntervalMs: Number(process.env.MAILTRAP_MIN_INTERVAL_MS || DEFAULT_MIN_INTERVAL_MS),
-    maxRetries: Number(process.env.MAILTRAP_MAX_RETRIES || DEFAULT_MAX_RETRIES),
+    fromEmail: String(process.env.MAILTRAP_FROM_EMAIL || defaultFromEmail).trim(),
+    fromName: String(process.env.MAILTRAP_FROM_NAME || defaultFromName).trim(),
+    minIntervalMs: Number(process.env.MAILTRAP_MIN_INTERVAL_MS || defaultMinIntervalMs),
+    maxRetries: Number(process.env.MAILTRAP_MAX_RETRIES || defaultMaxRetries),
   };
 }
 
-function sleep(milliseconds) {
-  return new Promise((resolve) => {
-    setTimeout(resolve, milliseconds);
-  });
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitForSendSlot(minIntervalMs) {
+async function waitBeforeSend(minIntervalMs) {
   const now = Date.now();
-  const waitTime = Math.max(0, lastSendStartedAt + minIntervalMs - now);
+  const waitTime = lastSentTime + minIntervalMs - now;
 
   if (waitTime > 0) {
     await sleep(waitTime);
   }
 
-  lastSendStartedAt = Date.now();
-}
-
-function getRetryDelay(response, attempt, minIntervalMs) {
-  const retryAfterHeader = response.headers.get('retry-after');
-  const retryAfterSeconds = Number(retryAfterHeader);
-
-  if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) {
-    return retryAfterSeconds * 1000;
-  }
-
-  return minIntervalMs * Math.max(1, attempt);
+  lastSentTime = Date.now();
 }
 
 function assertMailtrapConfigured() {
-  const { apiToken } = getMailtrapConfig();
-  if (!apiToken) {
+  const config = getConfig();
+
+  if (!config.apiToken) {
     const error = new Error('Missing MAILTRAP_API_TOKEN');
     error.status = 500;
     throw error;
   }
 }
 
-async function sendNewUserPasswordEmail({ email, username, password }) {
-  const { apiUrl, apiToken, fromEmail, fromName, minIntervalMs, maxRetries } = getMailtrapConfig();
+async function sendNewUserPasswordEmail(userInfo) {
+  const config = getConfig();
   assertMailtrapConfigured();
 
-  for (let attempt = 1; attempt <= maxRetries + 1; attempt += 1) {
-    await waitForSendSlot(minIntervalMs);
+  for (let attempt = 1; attempt <= config.maxRetries + 1; attempt += 1) {
+    await waitBeforeSend(config.minIntervalMs);
 
-    const response = await fetch(apiUrl, {
+    const response = await fetch(config.apiUrl, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${apiToken}`,
+        Authorization: `Bearer ${config.apiToken}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
         from: {
-          email: fromEmail,
-          name: fromName,
+          email: config.fromEmail,
+          name: config.fromName,
         },
-        to: [{ email }],
+        to: [{ email: userInfo.email }],
         subject: 'Thong tin tai khoan NNPTUD-C3',
         text: [
-          `Xin chao ${username},`,
+          `Xin chao ${userInfo.username},`,
           '',
           'Tai khoan cua ban da duoc tao thanh cong.',
-          `Username: ${username}`,
-          `Password: ${password}`,
+          `Username: ${userInfo.username}`,
+          `Password: ${userInfo.password}`,
           '',
           'Vui long doi mat khau sau khi dang nhap.',
         ].join('\n'),
@@ -95,21 +83,26 @@ async function sendNewUserPasswordEmail({ email, username, password }) {
       }
     }
 
-    const errorBody = await response.text();
-    if (response.status === 429 && attempt <= maxRetries) {
-      await sleep(getRetryDelay(response, attempt, minIntervalMs));
+    const errorText = await response.text();
+
+    if (response.status === 429 && attempt <= config.maxRetries) {
+      const retryAfter = Number(response.headers.get('retry-after'));
+      let waitTime = config.minIntervalMs * attempt;
+
+      if (Number.isFinite(retryAfter) && retryAfter > 0) {
+        waitTime = retryAfter * 1000;
+      }
+
+      await sleep(waitTime);
       continue;
     }
 
     const error = new Error(
-      `Mailtrap request failed with status ${response.status}${errorBody ? `: ${errorBody}` : ''}`
+      `Mailtrap request failed with status ${response.status}${errorText ? `: ${errorText}` : ''}`
     );
     error.status = response.status === 429 ? 429 : 502;
     throw error;
   }
 }
 
-module.exports = {
-  assertMailtrapConfigured,
-  sendNewUserPasswordEmail,
-};
+module.exports = { assertMailtrapConfigured, sendNewUserPasswordEmail };
