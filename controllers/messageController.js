@@ -3,34 +3,51 @@ const mongoose = require('mongoose');
 const Message = require('../models/Message');
 const User = require('../models/User');
 
-const ROOT_FIELDS = new Set(['to', 'messageContent']);
-const CONTENT_FIELDS = new Set(['type', 'text']);
-const USER_PUBLIC_FIELDS = 'username email fullName avatarUrl status role';
+const USER_FIELDS = 'username email fullName avatarUrl status role';
 
 function isValidObjectId(id) {
   return mongoose.Types.ObjectId.isValid(id);
 }
 
-function createHttpError(message, status) {
-  const error = new Error(message);
-  error.status = status;
-  return error;
+async function findUser(userId) {
+  return User.findOne({
+    _id: userId,
+    deleted: false,
+  }).select(USER_FIELDS);
 }
 
-function getUnknownFields(payload, allowedFields) {
-  return Object.keys(payload || {}).filter((key) => !allowedFields.has(key));
-}
+async function getCurrentUser(req, res) {
+  const currentUserId = String(req.headers['x-user-id'] || '').trim();
 
-function formatUser(user) {
-  if (!user) {
+  if (!currentUserId) {
+    res.status(400).json({ message: 'x-user-id header is required' });
     return null;
   }
 
-  if (typeof user.toObject === 'function') {
-    return user.toObject();
+  if (!isValidObjectId(currentUserId)) {
+    res.status(400).json({ message: 'Invalid current user id' });
+    return null;
   }
 
-  return user;
+  const currentUser = await findUser(currentUserId);
+  if (!currentUser) {
+    res.status(404).json({ message: 'Current user not found' });
+    return null;
+  }
+
+  return currentUser;
+}
+
+function formatUser(user) {
+  return {
+    _id: user._id,
+    username: user.username,
+    email: user.email,
+    fullName: user.fullName,
+    avatarUrl: user.avatarUrl,
+    status: user.status,
+    role: user.role,
+  };
 }
 
 function formatMessage(message) {
@@ -47,92 +64,31 @@ function formatMessage(message) {
   };
 }
 
-function getPartnerFromMessage(message, currentUserId) {
-  const fromId = String(message.from && message.from._id ? message.from._id : message.from);
-  const toId = String(message.to && message.to._id ? message.to._id : message.to);
-  return fromId === currentUserId ? message.to : message.from;
-}
-
-async function ensureExistingUser(userId, label) {
-  if (!isValidObjectId(userId)) {
-    throw createHttpError(`Invalid ${label} id`, 400);
-  }
-
-  const user = await User.findOne({ _id: userId, deleted: false }).select(USER_PUBLIC_FIELDS);
-  if (!user) {
-    throw createHttpError(`${label} not found`, 404);
-  }
-
-  return user;
-}
-
-async function getCurrentUser(req) {
-  const currentUserId = String(req.headers['x-user-id'] || '').trim();
-  if (!currentUserId) {
-    throw createHttpError('x-user-id header is required', 400);
-  }
-
-  return ensureExistingUser(currentUserId, 'Current user');
-}
-
-function normalizeMessageContent(payload) {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw createHttpError('messageContent is required', 400);
-  }
-
-  const unknownFields = getUnknownFields(payload, CONTENT_FIELDS);
-  if (unknownFields.length > 0) {
-    throw createHttpError(`Unknown messageContent field(s): ${unknownFields.join(', ')}`, 400);
-  }
-
-  const type = String(payload.type || '').trim().toLowerCase();
-  const text = String(payload.text || '').trim();
-
-  if (!type) {
-    throw createHttpError('messageContent.type is required', 400);
-  }
-
-  if (!['file', 'text'].includes(type)) {
-    throw createHttpError('messageContent.type must be either file or text', 400);
-  }
-
-  if (!text) {
-    throw createHttpError('messageContent.text is required', 400);
-  }
-
-  return { type, text };
-}
-
-async function populateMessages(messages) {
-  const populatedMessages = await Message.populate(messages, [
-    {
-      path: 'from',
-      select: USER_PUBLIC_FIELDS,
-      match: { deleted: false },
-    },
-    {
-      path: 'to',
-      select: USER_PUBLIC_FIELDS,
-      match: { deleted: false },
-    },
-  ]);
-
-  return populatedMessages.filter((message) => message.from && message.to);
-}
-
 exports.getMessagesByUserId = async function getMessagesByUserId(req, res, next) {
   try {
-    const currentUser = await getCurrentUser(req);
-    const targetUser = await ensureExistingUser(req.params.userId, 'User');
+    const currentUser = await getCurrentUser(req, res);
+    if (!currentUser) {
+      return;
+    }
+
+    const userId = String(req.params.userId || '').trim();
+    if (!isValidObjectId(userId)) {
+      return res.status(400).json({ message: 'Invalid user id' });
+    }
+
+    const otherUser = await findUser(userId);
+    if (!otherUser) {
+      return res.status(404).json({ message: 'User not found' });
+    }
 
     const messages = await Message.find({
       $or: [
-        { from: currentUser._id, to: targetUser._id },
-        { from: targetUser._id, to: currentUser._id },
+        { from: currentUser._id, to: otherUser._id },
+        { from: otherUser._id, to: currentUser._id },
       ],
     })
-      .populate('from', USER_PUBLIC_FIELDS)
-      .populate('to', USER_PUBLIC_FIELDS)
+      .populate('from', USER_FIELDS)
+      .populate('to', USER_FIELDS)
       .sort({ createdAt: 1, _id: 1 });
 
     return res.status(200).json({
@@ -145,8 +101,14 @@ exports.getMessagesByUserId = async function getMessagesByUserId(req, res, next)
 
 exports.createMessage = async function createMessage(req, res, next) {
   try {
-    const currentUser = await getCurrentUser(req);
-    const unknownFields = getUnknownFields(req.body, ROOT_FIELDS);
+    const currentUser = await getCurrentUser(req, res);
+    if (!currentUser) {
+      return;
+    }
+
+    const bodyKeys = Object.keys(req.body || {});
+    const allowedKeys = ['to', 'messageContent'];
+    const unknownFields = bodyKeys.filter((key) => !allowedKeys.includes(key));
     if (unknownFields.length > 0) {
       return res.status(400).json({
         message: 'Unknown field(s) in request body',
@@ -154,22 +116,61 @@ exports.createMessage = async function createMessage(req, res, next) {
       });
     }
 
-    if (!req.body.to) {
+    const to = String(req.body.to || '').trim();
+    if (!to) {
       return res.status(400).json({ message: 'to is required' });
     }
 
-    const receiver = await ensureExistingUser(req.body.to, 'User');
-    const messageContent = normalizeMessageContent(req.body.messageContent);
+    if (!isValidObjectId(to)) {
+      return res.status(400).json({ message: 'Invalid user id' });
+    }
 
-    const created = await Message.create({
+    const otherUser = await findUser(to);
+    if (!otherUser) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    if (!req.body.messageContent || typeof req.body.messageContent !== 'object') {
+      return res.status(400).json({ message: 'messageContent is required' });
+    }
+
+    const contentKeys = Object.keys(req.body.messageContent || {});
+    const allowedContentKeys = ['type', 'text'];
+    const unknownContentFields = contentKeys.filter(
+      (key) => !allowedContentKeys.includes(key)
+    );
+    if (unknownContentFields.length > 0) {
+      return res.status(400).json({
+        message: 'Unknown field(s) in messageContent',
+        details: { unknownFields: unknownContentFields },
+      });
+    }
+
+    const type = String(req.body.messageContent.type || '').trim().toLowerCase();
+    const text = String(req.body.messageContent.text || '').trim();
+
+    if (type !== 'text' && type !== 'file') {
+      return res.status(400).json({
+        message: 'messageContent.type must be either file or text',
+      });
+    }
+
+    if (!text) {
+      return res.status(400).json({ message: 'messageContent.text is required' });
+    }
+
+    const createdMessage = await Message.create({
       from: currentUser._id,
-      to: receiver._id,
-      messageContent,
+      to: otherUser._id,
+      messageContent: {
+        type,
+        text,
+      },
     });
 
-    const message = await Message.findById(created._id)
-      .populate('from', USER_PUBLIC_FIELDS)
-      .populate('to', USER_PUBLIC_FIELDS);
+    const message = await Message.findById(createdMessage._id)
+      .populate('from', USER_FIELDS)
+      .populate('to', USER_FIELDS);
 
     return res.status(201).json({
       message: 'Message sent successfully',
@@ -182,56 +183,38 @@ exports.createMessage = async function createMessage(req, res, next) {
 
 exports.getLatestMessages = async function getLatestMessages(req, res, next) {
   try {
-    const currentUser = await getCurrentUser(req);
-    const currentUserObjectId = new mongoose.Types.ObjectId(currentUser._id);
-    const currentUserId = String(currentUser._id);
+    const currentUser = await getCurrentUser(req, res);
+    if (!currentUser) {
+      return;
+    }
 
-    const latestMessages = await Message.aggregate([
-      {
-        $match: {
-          $or: [{ from: currentUserObjectId }, { to: currentUserObjectId }],
-        },
-      },
-      {
-        $addFields: {
-          conversationUserId: {
-            $cond: [{ $eq: ['$from', currentUserObjectId] }, '$to', '$from'],
-          },
-        },
-      },
-      {
-        $sort: {
-          createdAt: -1,
-          _id: -1,
-        },
-      },
-      {
-        $group: {
-          _id: '$conversationUserId',
-          lastMessage: { $first: '$$ROOT' },
-        },
-      },
-      {
-        $replaceRoot: {
-          newRoot: '$lastMessage',
-        },
-      },
-      {
-        $sort: {
-          createdAt: -1,
-          _id: -1,
-        },
-      },
-    ]);
+    const messages = await Message.find({
+      $or: [{ from: currentUser._id }, { to: currentUser._id }],
+    })
+      .populate('from', USER_FIELDS)
+      .populate('to', USER_FIELDS)
+      .sort({ createdAt: -1, _id: -1 });
 
-    const messages = await populateMessages(latestMessages);
+    const seenUsers = new Set();
+    const result = [];
 
-    return res.status(200).json({
-      data: messages.map((message) => ({
-        user: formatUser(getPartnerFromMessage(message, currentUserId)),
+    for (const message of messages) {
+      const partner =
+        String(message.from._id) === String(currentUser._id) ? message.to : message.from;
+      const partnerId = String(partner._id);
+
+      if (seenUsers.has(partnerId)) {
+        continue;
+      }
+
+      seenUsers.add(partnerId);
+      result.push({
+        user: formatUser(partner),
         lastMessage: formatMessage(message),
-      })),
-    });
+      });
+    }
+
+    return res.status(200).json({ data: result });
   } catch (error) {
     return next(error);
   }
