@@ -1,0 +1,135 @@
+{
+  "info": {
+    "name": "NNPTUD-C3 Message Routes",
+    "_postman_id": "b826a6f2-8c78-4b4a-b4f6-540594797eb1",
+    "description": "Collection kiem thu 3 router message. Current user duoc truyen qua header x-user-id.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "GET /messages",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "x-user-id",
+            "value": "{{currentUserId}}",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/messages",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "messages"
+          ]
+        },
+        "description": "Lay tin nhan cuoi cung cua moi user ma current user tung nhan/gui."
+      }
+    },
+    {
+      "name": "GET /messages/:userId",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "x-user-id",
+            "value": "{{currentUserId}}",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/messages/{{otherUserId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "messages",
+            "{{otherUserId}}"
+          ]
+        },
+        "description": "Lay toan bo tin nhan hai chieu giua current user va user duoc chon."
+      }
+    },
+    {
+      "name": "POST /messages - text",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          },
+          {
+            "key": "x-user-id",
+            "value": "{{currentUserId}}",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"to\": \"{{otherUserId}}\",\n  \"messageContent\": {\n    \"type\": \"text\",\n    \"text\": \"Chao ban\"\n  }\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/messages",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "messages"
+          ]
+        },
+        "description": "Gui tin nhan dang text."
+      }
+    },
+    {
+      "name": "POST /messages - file",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          },
+          {
+            "key": "x-user-id",
+            "value": "{{currentUserId}}",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"to\": \"{{otherUserId}}\",\n  \"messageContent\": {\n    \"type\": \"file\",\n    \"text\": \"uploads/report.pdf\"\n  }\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/messages",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "messages"
+          ]
+        },
+        "description": "Gui tin nhan dang file, text la duong dan file."
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "currentUserId",
+      "value": ""
+    },
+    {
+      "key": "otherUserId",
+      "value": ""
+    }
+  ]
+}

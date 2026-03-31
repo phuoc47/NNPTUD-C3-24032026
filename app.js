@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 
 const userRoutes = require('./routes/userRoutes');
 const roleRoutes = require('./routes/roleRoutes');
+const messageRoutes = require('./routes/messageRoutes');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -15,6 +16,7 @@ app.use(express.urlencoded({ extended: false }));
 
 app.use('/', roleRoutes);
 app.use('/', userRoutes);
+app.use('/messages', messageRoutes);
 
 app.use(function notFoundHandler(req, res) {
   return res.status(404).json({ message: 'Endpoint not found' });

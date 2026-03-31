@@ -1,0 +1,78 @@
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>NNPTUD-C3 Message Routes Report</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 32px; line-height: 1.5; }
+    h1, h2 { color: #1f2937; }
+    table { border-collapse: collapse; width: 100%; margin-bottom: 24px; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px; text-align: left; vertical-align: top; }
+    .placeholder {
+      border: 2px dashed #94a3b8;
+      color: #475569;
+      padding: 20px;
+      margin-bottom: 24px;
+      min-height: 120px;
+    }
+    code, pre { font-family: Consolas, monospace; }
+    pre { background: #f8fafc; padding: 12px; border: 1px solid #e2e8f0; }
+  </style>
+</head>
+<body>
+  <h1>NNPTUD-C3 - Message Routes</h1>
+  <p>Header bat buoc cho ca 3 router: <code>x-user-id</code>.</p>
+
+  <h2>1. GET /messages</h2>
+  <table>
+    <tr><th>Muc dich</th><td>Lay tin nhan cuoi cung cua moi user ma current user da nhan/gui.</td></tr>
+    <tr><th>Method</th><td>GET</td></tr>
+    <tr><th>URL</th><td><code>/messages</code></td></tr>
+    <tr><th>Header</th><td><code>x-user-id: ObjectId cua user hien tai</code></td></tr>
+  </table>
+  <div class="placeholder">Chen anh Postman cho GET /messages tai day.</div>
+
+  <h2>2. GET /messages/:userId</h2>
+  <table>
+    <tr><th>Muc dich</th><td>Lay toan bo tin nhan hai chieu giua current user va userId.</td></tr>
+    <tr><th>Method</th><td>GET</td></tr>
+    <tr><th>URL</th><td><code>/messages/:userId</code></td></tr>
+    <tr><th>Header</th><td><code>x-user-id: ObjectId cua user hien tai</code></td></tr>
+  </table>
+  <div class="placeholder">Chen anh Postman cho GET /messages/:userId tai day.</div>
+
+  <h2>3. POST /messages</h2>
+  <table>
+    <tr><th>Muc dich</th><td>Gui tin nhan text hoac file den user khac.</td></tr>
+    <tr><th>Method</th><td>POST</td></tr>
+    <tr><th>URL</th><td><code>/messages</code></td></tr>
+    <tr><th>Header</th><td><code>x-user-id: ObjectId cua user hien tai</code></td></tr>
+  </table>
+
+  <p>Body mau cho text:</p>
+  <pre>{
+  "to": "USER_ID_NHAN",
+  "messageContent": {
+    "type": "text",
+    "text": "Chao ban"
+  }
+}</pre>
+
+  <p>Body mau cho file:</p>
+  <pre>{
+  "to": "USER_ID_NHAN",
+  "messageContent": {
+    "type": "file",
+    "text": "uploads/report.pdf"
+  }
+}</pre>
+
+  <div class="placeholder">Chen anh Postman cho POST /messages dang text tai day.</div>
+  <div class="placeholder">Chen anh Postman cho POST /messages dang file tai day.</div>
+
+  <h2>Ghi chu</h2>
+  <ul>
+    <li>Postman collection da duoc tao tai file <code>postman/MessageRoutes.postman_collection.json</code>.</li>
+    <li>Mo file nay trong Word de dan anh va xuat ban nop.</li>
+  </ul>
+</body>
+</html>
